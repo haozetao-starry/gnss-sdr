@@ -17,6 +17,7 @@
 
 #include "gps_l2c_signal_replica.h"
 #include "GPS_L2C.h"
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <memory>
@@ -26,6 +27,42 @@ uint32_t gps_l2c_m_shift(uint32_t x)
 {
     return ((x >> 1U) xor ((x & 1U) * 0445112474U));
 }
+
+
+namespace
+{
+bool gps_l2c_init_index(uint32_t prn, uint32_t &index)
+{
+    if (prn >= 1U && prn <= 63U)
+        {
+            index = prn - 1U;
+            return true;
+        }
+    if (prn >= 159U && prn <= 210U)
+        {
+            index = prn - 96U;
+            return true;
+        }
+    return false;
+}
+
+
+uint32_t gps_l2c_l_state_at(uint32_t prn, uint32_t chip)
+{
+    uint32_t index = 0;
+    if (!gps_l2c_init_index(prn, index))
+        {
+            return 0U;
+        }
+
+    uint32_t state = GPS_L2C_L_INIT_REG[index];
+    for (uint32_t n = 0; n < chip; ++n)
+        {
+            state = gps_l2c_m_shift(state);
+        }
+    return state;
+}
+}  // namespace
 
 
 void gps_l2c_m_code(own::span<int32_t> dest, uint32_t prn)
@@ -39,6 +76,94 @@ void gps_l2c_m_code(own::span<int32_t> dest, uint32_t prn)
 }
 
 
+void gps_l2c_l_code(own::span<int32_t> dest, uint32_t prn)
+{
+    uint32_t index = 0;
+    const auto output_length = std::min<int32_t>(static_cast<int32_t>(dest.size()), GPS_L2_L_CODE_LENGTH_CHIPS);
+    if (!gps_l2c_init_index(prn, index))
+        {
+            std::fill_n(dest.begin(), output_length, 0);
+            return;
+        }
+
+    uint32_t state = GPS_L2C_L_INIT_REG[index];
+    for (int32_t n = 0; n < output_length; ++n)
+        {
+            dest[n] = static_cast<int32_t>(state & 1U);
+            state = gps_l2c_m_shift(state);
+        }
+}
+
+
+void gps_l2c_l_code_gen_float(own::span<float> dest, uint32_t prn)
+{
+    uint32_t index = 0;
+    const auto output_length = std::min<int32_t>(static_cast<int32_t>(dest.size()), GPS_L2_L_CODE_LENGTH_CHIPS);
+    if (!gps_l2c_init_index(prn, index))
+        {
+            std::fill_n(dest.begin(), output_length, 0.0F);
+            return;
+        }
+
+    uint32_t state = GPS_L2C_L_INIT_REG[index];
+    for (int32_t n = 0; n < output_length; ++n)
+        {
+            dest[n] = 1.0F - 2.0F * static_cast<float>(state & 1U);
+            state = gps_l2c_m_shift(state);
+        }
+}
+
+
+void gps_l2c_l_code_gen_float_segment(own::span<float> dest, uint32_t prn, uint32_t segment)
+{
+    const auto output_length = std::min<int32_t>(static_cast<int32_t>(dest.size()), GPS_L2_L_SEGMENT_LENGTH_CHIPS);
+    if (segment >= static_cast<uint32_t>(GPS_L2_L_NUM_SEGMENTS))
+        {
+            std::fill_n(dest.begin(), output_length, 0.0F);
+            return;
+        }
+
+    uint32_t index = 0;
+    if (!gps_l2c_init_index(prn, index))
+        {
+            std::fill_n(dest.begin(), output_length, 0.0F);
+            return;
+        }
+
+    uint32_t state = gps_l2c_l_state_at(prn, segment * GPS_L2_L_SEGMENT_LENGTH_CHIPS);
+    for (int32_t n = 0; n < output_length; ++n)
+        {
+            dest[n] = 1.0F - 2.0F * static_cast<float>(state & 1U);
+            state = gps_l2c_m_shift(state);
+        }
+}
+
+
+void gps_l2c_l_code_gen_float_cm_zeroed(own::span<float> dest, uint32_t prn, uint32_t segment)
+{
+    const auto output_length = std::min<int32_t>(static_cast<int32_t>(dest.size()), GPS_L2_M_CODE_LENGTH_CHIPS_L_ZEROED);
+    std::fill_n(dest.begin(), output_length, 0.0F);
+    if (segment >= static_cast<uint32_t>(GPS_L2_L_NUM_SEGMENTS))
+        {
+            return;
+        }
+
+    uint32_t index = 0;
+    if (!gps_l2c_init_index(prn, index))
+        {
+            return;
+        }
+
+    uint32_t state = gps_l2c_l_state_at(prn, segment * GPS_L2_L_SEGMENT_LENGTH_CHIPS);
+    for (int32_t slot = 1; slot < output_length; slot += 2)
+        {
+            dest[slot] = 1.0F - 2.0F * static_cast<float>(state & 1U);
+            state = gps_l2c_m_shift(state);
+        }
+}
+
+
+//生成L2C M码，输出为复数类型
 void gps_l2c_m_code_gen_complex(own::span<std::complex<float>> dest, uint32_t prn)
 {
     std::array<int32_t, GPS_L2_M_CODE_LENGTH_CHIPS> code_aux{};
@@ -53,6 +178,8 @@ void gps_l2c_m_code_gen_complex(own::span<std::complex<float>> dest, uint32_t pr
         }
 }
 
+
+//生成L2C M码，输出为float类型，CL码为零
 void gps_l2c_m_code_gen_float_cl_zeroed(own::span<float> dest, uint32_t prn)
 {
     // dest must be at least GPS_L2_M_CODE_LENGTH_CHIPS_L_ZEROED

@@ -43,6 +43,18 @@ void gps_l2c_m_code_gen_float(own::span<float> dest, uint32_t prn);
 //! Generates float GPS L2C M code with double chip rate and L component zeroed for the desired SV ID
 void gps_l2c_m_code_gen_float_cl_zeroed(own::span<float> dest, uint32_t prn);
 
+//! Generates logical GPS L2C L code chips (0 or 1) for the desired SV ID
+void gps_l2c_l_code(own::span<int32_t> dest, uint32_t prn);
+
+//! Generates float GPS L2C L code chips (+1 or -1) for the desired SV ID
+void gps_l2c_l_code_gen_float(own::span<float> dest, uint32_t prn);
+
+//! Generates one 20-ms float GPS L2C L code segment (+1 or -1)
+void gps_l2c_l_code_gen_float_segment(own::span<float> dest, uint32_t prn, uint32_t segment);
+
+//! Generates one 20-ms L2C layout with CM slots zeroed and CL in odd slots
+void gps_l2c_l_code_gen_float_cm_zeroed(own::span<float> dest, uint32_t prn, uint32_t segment);
+
 
 //! Generates complex GPS L2C M code for the desired SV ID, and sampled to specific sampling frequency
 void gps_l2c_m_code_gen_complex_sampled(own::span<std::complex<float>> dest, uint32_t prn, int32_t sampling_freq);
