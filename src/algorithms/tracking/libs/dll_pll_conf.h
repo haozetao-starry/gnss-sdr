@@ -38,6 +38,7 @@ public:
     /* DLL/PLL tracking configuration */
     std::string item_type{"gr_complex"};
     std::string dump_filename{"./dll_pll_dump.dat"};
+    std::string l2cl_dump_filename{"./l2cl_tracking_ch_"};
     double fs_in{2000000.0};
     double carrier_lock_th{0.0};
     double bs_dominance_ratio{0.6};
@@ -62,6 +63,8 @@ public:
     uint32_t bit_synchronization_time_limit_s{20U};
     uint32_t vector_length{0U};
     uint32_t smoother_length{10U};
+    uint32_t l2cl_acquisition_epochs{24U};
+    uint32_t l2cl_max_lock_fail{10U};
     int32_t fll_filter_order{1};
     int32_t pll_filter_order{3};
     int32_t dll_filter_order{2};
@@ -74,6 +77,7 @@ public:
     int32_t max_carrier_lock_fail{0};
     int32_t bs_stable_best_required{3};
     int32_t bs_min_events_for_lock{10};
+    int32_t l2cl_fine_chip_search{2};
     char signal[3]{};
     char system{'G'};
     bool enable_fll_pull_in{false};
@@ -84,8 +88,14 @@ public:
     bool high_dyn{false};
     bool dump{false};
     bool dump_mat{true};
+    bool l2cl_enabled{false};
+    bool l2cl_dump{false};
     bool tow_to_trk{false};
     bool bs_use_phase_dot_detector{true};
+    float l2cl_acquisition_min_score{0.02F};
+    float l2cl_acquisition_min_peak_ratio{1.5F};
+    float l2cl_tracking_min_score{0.015F};
+    float l2cl_slot_guard_fraction{0.10F};
 };
 
 

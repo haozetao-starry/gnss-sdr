@@ -136,6 +136,8 @@ dll_pll_veml_tracking::dll_pll_veml_tracking(const Dll_Pll_Conf &conf_)
       d_cloop(true),
       d_dump(d_trk_parameters.dump),
       d_dump_mat(d_trk_parameters.dump_mat && d_dump),
+      d_l2cl_enabled(d_trk_parameters.l2cl_enabled),
+      d_l2cl_dump(d_trk_parameters.l2cl_dump),
       d_acc_carrier_phase_initialized(false),
       d_Flag_PLL_180_deg_phase_locked(false),
       d_use_histogram_bit_sync(false)
@@ -168,6 +170,22 @@ dll_pll_veml_tracking::dll_pll_veml_tracking(const Dll_Pll_Conf &conf_)
     // initialize internal vars
     d_dll_filt_history.set_capacity(1000);
     d_signal_type = std::string(d_trk_parameters.signal);
+
+    if (d_l2cl_enabled && d_signal_type != "2S")
+        {
+            LOG(WARNING) << "L2CL assisted tracking is only available for GPS L2C signal 2S. Disabling it for " << d_signal_type;
+            d_l2cl_enabled = false;
+            d_l2cl_dump = false;
+        }
+    Gps_L2cl_Assisted_Tracker_Conf l2cl_conf{};
+    l2cl_conf.acquisition_epochs = d_trk_parameters.l2cl_acquisition_epochs;
+    l2cl_conf.max_lock_fail = d_trk_parameters.l2cl_max_lock_fail;
+    l2cl_conf.fine_chip_search = d_trk_parameters.l2cl_fine_chip_search;
+    l2cl_conf.acquisition_min_score = d_trk_parameters.l2cl_acquisition_min_score;
+    l2cl_conf.acquisition_min_peak_ratio = d_trk_parameters.l2cl_acquisition_min_peak_ratio;
+    l2cl_conf.tracking_min_score = d_trk_parameters.l2cl_tracking_min_score;
+    l2cl_conf.slot_guard_fraction = d_trk_parameters.l2cl_slot_guard_fraction;
+    d_l2cl_tracker.configure(l2cl_conf);
 
     std::map<std::string, std::string> map_signal_pretty_name;
     map_signal_pretty_name["1C"] = "L1 C/A";
@@ -771,9 +789,12 @@ void dll_pll_veml_tracking::msg_handler_telemetry_to_trk(const pmt::pmt_t &msg)
             if (d_trk_parameters.tow_to_trk && pmt::any_ref(msg).type().hash_code() == d_tow_to_trk_type_hash_code)
                 {
                     const auto tow_event = wht::any_cast<const std::shared_ptr<TOW_to_trk>>(pmt::any_ref(msg));
-                    if (tow_event->signal == d_signal_type && tow_event->channel == static_cast<int32_t>(d_channel) && tow_event->prn == d_acquisition_gnss_synchro->PRN)
+                    const bool signal_matches = tow_event->signal == d_signal_type ||
+                                                (d_signal_type == "2S" && tow_event->signal == "L2");
+                    if (signal_matches && tow_event->channel == static_cast<int32_t>(d_channel) && tow_event->prn == d_acquisition_gnss_synchro->PRN)
                         {
                             d_last_tow_received = tow_event;
+                            d_have_valid_tow = true;
                         }
                 }
         }
@@ -814,6 +835,14 @@ void dll_pll_veml_tracking::start_tracking()
     else if (d_systemName == "GPS" && d_signal_type == "2S")
         {
             gps_l2c_m_code_gen_float_cl_zeroed(d_tracking_code, d_acquisition_gnss_synchro->PRN);
+            if (d_l2cl_enabled)
+                {
+                    d_l2cl_tracker.reset(d_acquisition_gnss_synchro->PRN, d_trk_parameters.fs_in);
+                    d_l2cl_tow_alignment_reported = false;
+                    d_have_valid_tow = false;
+                    LOG(INFO) << "GPS L2CL CM-assisted acquisition enabled in channel " << d_channel
+                              << " for PRN " << d_acquisition_gnss_synchro->PRN;
+                }
         }
     else if (d_systemName == "GPS" && d_signal_type == "L5")
         {
@@ -1091,6 +1120,17 @@ dll_pll_veml_tracking::~dll_pll_veml_tracking()
                     LOG(WARNING) << "Exception in Tracking block destructor: " << ex.what();
                 }
         }
+    if (d_l2cl_dump_file.is_open())
+        {
+            try
+                {
+                    d_l2cl_dump_file.close();
+                }
+            catch (const std::exception &ex)
+                {
+                    LOG(WARNING) << "Exception closing L2CL tracking dump: " << ex.what();
+                }
+        }
     if (d_dump_mat)
         {
             try
@@ -1254,6 +1294,94 @@ void dll_pll_veml_tracking::do_correlation_step(const gr_complex *input_samples)
                 static_cast<float>(d_code_phase_rate_step_chips) * static_cast<float>(d_code_samples_per_chip),
                 d_trk_parameters.vector_length);
         }
+
+    if (d_l2cl_enabled)
+        {
+            do_l2cl_step(input_samples);
+        }
+}
+
+
+void dll_pll_veml_tracking::do_l2cl_step(const gr_complex *input_samples)
+{
+    const uint64_t sample_stamp = this->nitems_read(0) + static_cast<uint64_t>(d_current_prn_length_samples);
+    const bool tow_valid = d_trk_parameters.tow_to_trk && d_have_valid_tow &&
+                           d_last_tow_received->prn == d_acquisition_gnss_synchro->PRN &&
+                           d_last_tow_received->sample_stamp > 0U;
+    d_l2cl_result = d_l2cl_tracker.process_samples(
+        input_samples,
+        d_current_prn_length_samples,
+        d_rem_carr_phase_rad,
+        static_cast<float>(d_carrier_phase_step_rad),
+        static_cast<float>(d_carrier_phase_rate_step_rad),
+        static_cast<float>(d_rem_code_phase_chips),
+        static_cast<float>(d_code_phase_step_chips),
+        static_cast<float>(d_code_phase_rate_step_chips),
+        sample_stamp,
+        tow_valid,
+        d_tow_from_telemetry_ms);
+
+    if (d_l2cl_result.just_locked)
+        {
+            LOG(INFO) << "GPS L2CL locked in channel " << d_channel
+                      << " for PRN " << d_acquisition_gnss_synchro->PRN
+                      << ": reference segment=" << d_l2cl_result.segment_at_reference_epoch
+                      << ", score=" << d_l2cl_result.acquisition_score
+                      << ", peak ratio=" << d_l2cl_result.acquisition_peak_ratio;
+            std::cout << "GPS L2CL locked in channel " << d_channel
+                      << " for PRN " << d_acquisition_gnss_synchro->PRN
+                      << ", segment " << d_l2cl_result.observed_segment << '\n';
+        }
+    if (d_l2cl_result.just_lost)
+        {
+            LOG(INFO) << "GPS L2CL continuity lost in channel " << d_channel
+                      << " for PRN " << d_acquisition_gnss_synchro->PRN
+                      << "; returning to the 75-segment search";
+        }
+    if (d_l2cl_result.state == Gps_L2cl_Tracking_State::tracking &&
+        d_l2cl_result.tow_valid && !d_l2cl_tow_alignment_reported)
+        {
+            LOG(INFO) << "GPS L2CL/CNAV time alignment in channel " << d_channel
+                      << " for PRN " << d_acquisition_gnss_synchro->PRN
+                      << ": observed segment=" << d_l2cl_result.observed_segment
+                      << ", TOW expected segment=" << d_l2cl_result.expected_tow_segment
+                      << ", delta=" << d_l2cl_result.segment_delta << " x 20 ms";
+            d_l2cl_tow_alignment_reported = true;
+        }
+    log_l2cl_result(d_l2cl_result);
+}
+
+
+void dll_pll_veml_tracking::log_l2cl_result(const Gps_L2cl_Tracking_Result &result)
+{
+    if (!d_l2cl_dump || !d_l2cl_dump_file.is_open())
+        {
+            return;
+        }
+    try
+        {
+            d_l2cl_dump_file << result.sample_stamp << ','
+                             << d_acquisition_gnss_synchro->PRN << ','
+                             << Gps_L2cl_Assisted_Tracker::state_name(result.state) << ','
+                             << result.acquisition_epoch_count << ','
+                             << result.segment_at_reference_epoch << ','
+                             << result.observed_segment << ','
+                             << result.fine_chip_offset << ','
+                             << result.acquisition_score << ','
+                             << result.acquisition_peak_ratio << ','
+                             << result.early_score << ','
+                             << result.prompt_score << ','
+                             << result.late_score << ','
+                             << result.candidate_median << ','
+                             << static_cast<int>(result.tow_valid) << ','
+                             << result.tow_ms << ','
+                             << result.expected_tow_segment << ','
+                             << result.segment_delta << '\n';
+        }
+    catch (const std::ofstream::failure &e)
+        {
+            LOG(WARNING) << "Exception writing L2CL tracking CSV: " << e.what();
+        }
 }
 
 
@@ -1378,6 +1506,7 @@ void dll_pll_veml_tracking::clear_tracking_vars()
     d_code_phase_rate_step_chips = 0.0;
     d_tow_from_telemetry_ms = 0ULL;
     d_wn_from_telemetry = 0;
+    d_have_valid_tow = false;
     d_carr_ph_history.clear();
     d_code_ph_history.clear();
     d_bit_sync.reset();
@@ -1870,6 +1999,44 @@ void dll_pll_veml_tracking::set_channel(uint32_t channel)
                         }
                 }
         }
+    if (d_l2cl_enabled && d_l2cl_dump)
+        {
+            std::string dump_filename_ = d_trk_parameters.l2cl_dump_filename;
+            if (dump_filename_.empty())
+                {
+                    dump_filename_ = "./l2cl_tracking_ch_";
+                }
+            std::string dump_path = ".";
+            const auto separator = dump_filename_.find_last_of("/\\");
+            if (separator != std::string::npos)
+                {
+                    dump_path = dump_filename_.substr(0, separator);
+                }
+            if (!gnss_sdr_create_directory(dump_path))
+                {
+                    LOG(WARNING) << "Cannot create L2CL dump directory " << dump_path;
+                    d_l2cl_dump = false;
+                    return;
+                }
+            dump_filename_.append(std::to_string(d_channel));
+            dump_filename_.append(".csv");
+            if (!d_l2cl_dump_file.is_open())
+                {
+                    try
+                        {
+                            d_l2cl_dump_file.exceptions(std::ofstream::failbit | std::ofstream::badbit);
+                            d_l2cl_dump_file.open(dump_filename_.c_str(), std::ios::out | std::ios::trunc);
+                            d_l2cl_dump_file << "sample_stamp,prn,state,acquisition_epochs,segment_at_reference_epoch,observed_segment,fine_chip_offset,acquisition_score,acquisition_peak_ratio,early_score,prompt_score,late_score,candidate_median,tow_valid,tow_ms,expected_tow_segment,segment_delta\n";
+                            LOG(INFO) << "GPS L2CL tracking dump enabled on channel " << d_channel
+                                      << " file: " << dump_filename_;
+                        }
+                    catch (const std::ofstream::failure &e)
+                        {
+                            LOG(WARNING) << "Channel " << d_channel << " exception opening L2CL dump file " << e.what();
+                            d_l2cl_dump = false;
+                        }
+                }
+        }
 }
 
 
@@ -1918,7 +2085,7 @@ int dll_pll_veml_tracking::general_work(int noutput_items __attribute__((unused)
         }
 
     // Estimate TOW if received from telemetry
-    if (d_trk_parameters.tow_to_trk && (d_last_tow_received->prn == d_acquisition_gnss_synchro->PRN))  // ensure we have received async messages
+    if (d_trk_parameters.tow_to_trk && d_have_valid_tow && (d_last_tow_received->prn == d_acquisition_gnss_synchro->PRN))  // ensure we have received a valid async message
         {
             const double time_diff_s = (static_cast<double>(this->nitems_read(0)) +
                                            d_current_prn_length_samples - static_cast<double>(d_last_tow_received->sample_stamp)) /

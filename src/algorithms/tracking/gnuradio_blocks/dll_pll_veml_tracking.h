@@ -25,6 +25,7 @@
 #include "exponential_smoother.h"
 #include "gnss_block_interface.h"
 #include "gnss_time.h"  // for timetags produced by File_Timestamp_Signal_Source
+#include "gps_l2cl_assisted_tracker.h"
 #include "tow_to_trk.h"
 #include "tracking_FLL_PLL_filter.h"  // for PLL/FLL filter
 #include "tracking_loop_filter.h"     // for DLL filter
@@ -79,6 +80,8 @@ private:
 
     void msg_handler_telemetry_to_trk(const pmt::pmt_t &msg);
     void do_correlation_step(const gr_complex *input_samples);
+    void do_l2cl_step(const gr_complex *input_samples);
+    void log_l2cl_result(const Gps_L2cl_Tracking_Result &result);
     void run_dll_pll();
     void check_carrier_phase_coherent_initialization();
     void update_tracking_vars();
@@ -93,6 +96,9 @@ private:
 
     Cpu_Multicorrelator_Real_Codes d_multicorrelator_cpu;
     Cpu_Multicorrelator_Real_Codes d_correlator_data_cpu;  // for data channel
+
+    Gps_L2cl_Assisted_Tracker d_l2cl_tracker;
+    Gps_L2cl_Tracking_Result d_l2cl_result;
 
     Dll_Pll_Conf d_trk_parameters;
 
@@ -172,6 +178,7 @@ private:
     std::string d_dump_filename;
 
     std::ofstream d_dump_file;
+    std::ofstream d_l2cl_dump_file;
 
     // uint64_t d_sample_counter;
     uint64_t d_acq_sample_stamp;
@@ -214,6 +221,10 @@ private:
     bool d_secondary;
     bool d_dump;
     bool d_dump_mat;
+    bool d_l2cl_enabled;
+    bool d_l2cl_dump;
+    bool d_l2cl_tow_alignment_reported{false};
+    bool d_have_valid_tow{false};
     bool d_acc_carrier_phase_initialized;
     bool d_enable_extended_integration;
     bool d_Flag_PLL_180_deg_phase_locked;

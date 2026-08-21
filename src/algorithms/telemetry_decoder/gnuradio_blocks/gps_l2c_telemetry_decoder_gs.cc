@@ -347,10 +347,10 @@ int gps_l2c_telemetry_decoder_gs::general_work(int noutput_items __attribute__((
                 }
         }
 
-    if (d_tow_to_trk)
+    if (d_tow_to_trk && d_flag_valid_word)
         {
             const std::shared_ptr<TOW_to_trk> tmp_tow_obj = std::make_shared<TOW_to_trk>(TOW_to_trk(
-                std::string("L2"),
+                std::string("2S"),
                 d_channel,
                 current_synchro_data.TOW_at_current_symbol_ms,
                 current_synchro_data.Tracking_sample_counter,

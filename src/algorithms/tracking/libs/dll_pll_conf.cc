@@ -61,6 +61,16 @@ void Dll_Pll_Conf::SetFromConfiguration(const ConfigurationInterface *configurat
     dump = configuration->property(role + ".dump", dump);
     dump_filename = configuration->property(role + ".dump_filename", dump_filename);
     dump_mat = configuration->property(role + ".dump_mat", dump_mat);
+    l2cl_enabled = configuration->property(role + ".l2cl_enabled", l2cl_enabled);
+    l2cl_dump = configuration->property(role + ".l2cl_dump", l2cl_dump);
+    l2cl_dump_filename = configuration->property(role + ".l2cl_dump_filename", l2cl_dump_filename);
+    l2cl_acquisition_epochs = configuration->property(role + ".l2cl_acquisition_epochs", l2cl_acquisition_epochs);
+    l2cl_max_lock_fail = configuration->property(role + ".l2cl_max_lock_fail", l2cl_max_lock_fail);
+    l2cl_fine_chip_search = configuration->property(role + ".l2cl_fine_chip_search", l2cl_fine_chip_search);
+    l2cl_acquisition_min_score = configuration->property(role + ".l2cl_acquisition_min_score", l2cl_acquisition_min_score);
+    l2cl_acquisition_min_peak_ratio = configuration->property(role + ".l2cl_acquisition_min_peak_ratio", l2cl_acquisition_min_peak_ratio);
+    l2cl_tracking_min_score = configuration->property(role + ".l2cl_tracking_min_score", l2cl_tracking_min_score);
+    l2cl_slot_guard_fraction = configuration->property(role + ".l2cl_slot_guard_fraction", l2cl_slot_guard_fraction);
     pll_bw_hz = configuration->property(role + ".pll_bw_hz", pll_bw_hz);
 #if USE_GLOG_AND_GFLAGS
     if (FLAGS_pll_bw_hz != 0.0)
